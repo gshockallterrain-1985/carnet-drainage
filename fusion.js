@@ -1,13 +1,17 @@
 /* Fusion de deux carnets (synchronisation entre appareils).
    Règles :
-   - chaque élément (fiche, questionnaire, séance, facture) est identifié par son id ;
+   - chaque élément (fiche, questionnaire, séance, facture, chèque cadeau) est identifié par son id ;
    - si un élément existe des deux côtés, la version modifiée le plus récemment l'emporte ;
+   - chèque cadeau : son utilisation et son annulation suivent leur propre date, pour qu'un bon marqué
+     « utilisé » sur un appareil ne redevienne jamais valable à cause d'une autre modification faite ailleurs ;
    - une suppression l'emporte toujours (elle est mémorisée pour que l'élément ne revienne pas) ;
    - le résultat est identique quel que soit l'appareil qui fait le calcul ;
    - deux factures portant le même numéro : celle qui n'a pas encore été transmise est renumérotée. */
 (function (racine) {
   'use strict';
-  const COLLECTIONS = ['clients', 'questionnaires', 'seances', 'factures'];
+  const COLLECTIONS = ['clients', 'questionnaires', 'seances', 'factures', 'cheques'];
+  // Événements d'un chèque cadeau qui priment sur la date de modification du bon : le plus récent l'emporte
+  const EVENEMENTS_CHEQUE = ['utilisation', 'annulation'];
   // Réglages propres à chaque appareil, jamais échangés
   const REGLAGES_LOCAUX = ['derniereSauvegarde', 'derniereModif', 'derniereSynchro', 'synchroAvec'];
 
@@ -42,6 +46,26 @@
     if (ta !== tb) return ta > tb ? a : b;
     return canon(a) >= canon(b) ? a : b;
   }
+  const quandEvt = e => String((e && (e.retireLe || e.le)) || '');
+  function evenementRecent(x, y) {
+    if (!x) return y || null;
+    if (!y) return x;
+    const tx = quandEvt(x), ty = quandEvt(y);
+    if (tx !== ty) return tx > ty ? x : y;
+    return canon(x) >= canon(y) ? x : y;
+  }
+  // Chèque cadeau gardé : celui modifié le plus récemment, avec l'utilisation et l'annulation les plus récentes des deux côtés
+  function choisirCheque(a, b) {
+    const g = choisir(a, b);
+    if (!a || !b) return g;
+    const autre = g === a ? b : a;
+    let r = g;
+    for (const k of EVENEMENTS_CHEQUE) {
+      const e = evenementRecent(g[k], autre[k]);
+      if (e && canon(e) !== canon(g[k] || null)) { if (r === g) r = copie(g); r[k] = copie(e); }
+    }
+    return r;
+  }
 
   function fusionner(local, distant) {
     const L = partage(local), D = partage(distant);
@@ -61,8 +85,10 @@
       for (const id of ids) {
         const a = ml.get(id), b = md.get(id);
         if (t[id]) { if (a && !tl[id]) retires++; if (b && !td[id]) effaces++; continue; }
-        const g = choisir(a, b);
-        if (!a || !b || canon(a) !== canon(b)) { if (g === b) recus++; else envoyes++; }
+        const g = k === 'cheques' ? choisirCheque(a, b) : choisir(a, b);
+        const cg = canon(g);
+        if (!a || cg !== canon(a)) recus++;
+        if (!b || cg !== canon(b)) envoyes++;
         liste.push(copie(g));
       }
       res[k] = liste;

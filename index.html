@@ -272,6 +272,24 @@ details.bloc > summary{cursor:pointer;font-family:var(--serif);font-size:19px;ma
 .factures .montant{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .etat-facture.a-regler{color:var(--veille)}
 
+/* Chèques cadeaux */
+.code{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;letter-spacing:.05em;font-weight:600}
+.verif{display:grid;gap:8px;max-width:520px}
+.verif input{font-size:18px;letter-spacing:.06em}
+.verif input:not(:placeholder-shown){text-transform:uppercase}
+.alerte.vert{border-left-color:var(--ok);background:var(--lagon-clair)}
+.alerte.vert > strong{color:var(--ok)}
+.alerte .actions{margin-top:8px}
+.etat-cheque{white-space:nowrap}
+.etat-cheque.valide{color:var(--ok)}
+.etat-cheque.a-regler{color:var(--veille)}
+.etat-cheque.utilise,.etat-cheque.expire,.etat-cheque.annule{color:var(--encre-3)}
+.compteur{display:flex;flex-wrap:wrap;gap:8px 28px;margin:6px 0 22px}
+.compteur div{display:grid}
+.compteur strong{font-family:var(--serif);font-weight:normal;font-size:28px;line-height:1.1}
+.compteur span{font-size:13px;color:var(--encre-2)}
+details.bloc > summary.titre-bloc{font-size:19px}
+
 /* Accueil */
 .intro{font-size:17px;color:var(--encre-2);max-width:60ch;margin:10px 0 20px}
 .liste-simple{list-style:none;margin:0;padding:0}
@@ -329,6 +347,7 @@ dialog#verrou > form{flex:0 1 auto;width:min(420px,100%)}
 @media (max-width:480px){
   .grille,.grille.g4,.grille.g3{grid-template-columns:minmax(0,1fr)}
   .factures .col-presta{display:none}
+  .factures .col-fin{display:none}
 }
 
 /* Synchronisation */
@@ -401,6 +420,7 @@ dialog#verrou > form{flex:0 1 auto;width:min(420px,100%)}
       <a class="marque" href="#/" style="color:inherit;text-decoration:none">Carnet de drainage</a>
       <input type="search" id="recherche" placeholder="Rechercher une fiche" aria-label="Rechercher une fiche" autocomplete="off">
       <button class="btn btn-plein large-btn" data-action="client-nouveau">Nouvelle fiche</button>
+      <a class="btn large-btn" href="#/cheques" id="lienCheques">Chèques cadeaux</a>
     </div>
     <ul class="liste" id="liste"></ul>
     <div class="pied">
@@ -428,7 +448,7 @@ dialog#verrou > form{flex:0 1 auto;width:min(420px,100%)}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="qr.js"></script>
-<script src="fusion.js"></script>
+<script src="fusion.js?v=2"></script>
 <script>
 'use strict';
 
@@ -597,7 +617,8 @@ const TEXTE_RGPD = "J'ai reçu l'information sur l'utilisation de mes données e
 
 const TYPES = ['Drainage lymphatique complet', 'Drainage tonique', 'Drainage des jambes'];
 const PRESSIONS = ['Légère', 'Moyenne', 'Soutenue'];
-const MOYENS = ['Espèces', 'Chèque', 'Virement', 'Carte bancaire', 'Autre'];
+const MOYENS = ['Espèces', 'Chèque', 'Virement', 'Carte bancaire', 'Chèque cadeau', 'Autre'];
+const CONDITIONS_CHEQUE = "Valable une seule fois, pour la prestation indiquée, sur rendez-vous. Non remboursable et non échangeable contre de l'argent. Communiquez le code lors de la prise de rendez-vous. Séance de bien-être et de confort, sans visée thérapeutique.";
 // Ordre du protocole : sur le dos (jambe G, jambe D, ventre, bras D, bras G), puis sur le ventre (jambe G, jambe D), puis le dos.
 const ZONES = [
   {id:'jambe-g', label:'Jambe gauche'}, {id:'jambe-d', label:'Jambe droite'}, {id:'ventre', label:'Ventre'},
@@ -617,10 +638,11 @@ const TVA_DEFAUT = 'TVA non applicable, article 293 B du CGI';
    ========================================================= */
 const COLLECTIONS = Fusion.COLLECTIONS;
 function etatVide(){
-  return { application:'carnet-drainage', version:2, clients:[], questionnaires:[], seances:[], factures:[],
-    supprimes:{clients:{}, questionnaires:{}, seances:{}, factures:{}},
+  return { application:'carnet-drainage', version:2, clients:[], questionnaires:[], seances:[], factures:[], cheques:[],
+    supprimes:{clients:{}, questionnaires:{}, seances:{}, factures:{}, cheques:{}},
     reglages:{ emetteur:{nom:'', commercial:'', adresse:'', siret:'', tel:'', email:'', tva:TVA_DEFAUT, assurance:''},
       tarifs: TYPES.map(t => ({id:uid(), designation:t, prix:null})), signature:'', compteGmail:'', majLe:null,
+      chequesValidite:6, chequesPlafond:18, chequesParMois:3, chequesConditions:CONDITIONS_CHEQUE,
       derniereSauvegarde:null, derniereModif:null, derniereSynchro:null, synchroAvec:'' },
     enregistreLe:null };
 }
@@ -651,7 +673,7 @@ function oublier(collection, ids){
   liste.forEach(id => { etat.supprimes[collection][id] = t; });
 }
 let etat = etatVide();
-const ui = { clientId:null, onglet:'identite', recherche:'', questMode:null, questVue:null, mesure:null };
+const ui = { clientId:null, page:null, onglet:'identite', recherche:'', questMode:null, questVue:null, mesure:null, verif:'' };
 let statutStockage = 'attente';
 
 const BASE = 'carnet-drainage', MAGASIN = 'donnees', CLE = 'etat', CLE_LS = 'carnet-drainage-etat';
@@ -745,6 +767,7 @@ function route(){
   if (lienSync) setTimeout(() => ouvrirSynchro(lienSync), 0);
   const p = location.hash.replace(/^#\/?/, '').split('/');
   const id = p[0] === 'fiche' ? p[1] : null;
+  ui.page = !id && p[0] === 'cheques' ? 'cheques' : null;
   const onglet = ['identite','sante','seances','factures'].includes(p[2]) ? p[2] : 'identite';
   if (id !== ui.clientId || onglet !== ui.onglet) { ui.questMode = null; ui.questVue = null; }
   ui.clientId = id; ui.onglet = onglet;
@@ -758,7 +781,8 @@ const aller = (id, onglet = 'identite') => { location.hash = id ? `#/fiche/${id}
    Affichage
    ========================================================= */
 function render(){
-  document.body.classList.toggle('vue-fiche', !!ui.clientId);
+  document.body.classList.toggle('vue-fiche', !!ui.clientId || ui.page === 'cheques');
+  const lc = $('#lienCheques'); if (lc) { if (ui.page === 'cheques') lc.setAttribute('aria-current', 'page'); else lc.removeAttribute('aria-current'); }
   renderListe();
   renderPrincipal();
   majPied();
@@ -782,7 +806,7 @@ function renderPrincipal(){
   const m = $('#principal');
   const c = ui.clientId ? client(ui.clientId) : null;
   if (ui.clientId && !c) { location.hash = '#/'; return; }
-  m.innerHTML = `<div class="page">${c ? htmlFiche(c) : htmlAccueil()}</div>`;
+  m.innerHTML = `<div class="page">${c ? htmlFiche(c) : ui.page === 'cheques' ? htmlCheques() : htmlAccueil()}</div>`;
   if (c && ui.onglet === 'seances') brancherGraph();
 }
 function majContenu(){
@@ -800,7 +824,7 @@ function majPied(){
   else { st.className = 'statut attente'; st.textContent = 'Chargement…'; }
   const info = $('#sauvegardeInfo');
   const r = etat.reglages;
-  const aDesDonnees = etat.clients.length > 0;
+  const aDesDonnees = etat.clients.length > 0 || etat.cheques.length > 0;
   if (!aDesDonnees) { info.textContent = ''; info.className = 'sous'; return; }
   const quand = d => { const j = Math.floor((Date.now() - new Date(d)) / 86400000); return j <= 0 ? "aujourd'hui" : j === 1 ? 'hier' : `il y a ${j} jours`; };
   const morceaux = [];
@@ -822,11 +846,11 @@ function htmlAccueil(){
   const aRegler = etat.factures.filter(f => f.statut !== 'reglee').sort((a, b) => String(a.dateEmission).localeCompare(String(b.dateEmission)));
   const r = etat.reglages;
   const protege = [r.derniereSauvegarde, r.derniereSynchro].filter(Boolean).sort().pop() || null;
-  const rappel = n && (!protege || (r.derniereModif > protege && Date.now() - new Date(protege) > 7 * 86400000));
+  const rappel = (n || etat.cheques.length) && (!protege || (r.derniereModif > protege && Date.now() - new Date(protege) > 7 * 86400000));
   const doublons = Fusion.doublons(etat.factures);
   return `<h1 class="fiche-nom">Carnet de drainage</h1>
   <p class="intro">${n ? `${n} fiche${n > 1 ? 's' : ''} et ${ns} séance${ns > 1 ? 's' : ''} enregistrée${ns > 1 ? 's' : ''}.` : 'Crée une fiche pour chaque personne que tu reçois : ses coordonnées, son questionnaire de santé, puis le suivi de chacune de ses séances.'}</p>
-  <div class="actions bloc"><button class="btn btn-plein" data-action="client-nouveau">Nouvelle fiche</button><button class="btn" data-action="quest-imprimer-vierge">Imprimer un questionnaire vierge</button>${!emetteurComplet() ? '<button class="btn" data-action="reglages">Renseigner mes informations de facturation</button>' : ''}</div>
+  <div class="actions bloc"><button class="btn btn-plein" data-action="client-nouveau">Nouvelle fiche</button><button class="btn" data-action="quest-imprimer-vierge">Imprimer un questionnaire vierge</button><a class="btn" href="#/cheques">Chèques cadeaux</a>${!emetteurComplet() ? '<button class="btn" data-action="reglages">Renseigner mes informations de facturation</button>' : ''}</div>
   ${!n ? `<section class="bloc vide"><h2 class="titre-bloc">Tu as déjà des fiches ?</h2>
     <p><strong>Elles sont sur ton autre appareil :</strong> touche « Synchroniser » pour les récupérer ici.</p>
     <p><strong>Elles sont dans l'ancien fichier carnet-drainage.html :</strong> ouvre-le, touche « Sauvegarder », puis reviens ici, touche « Restaurer » et choisis le fichier obtenu.</p>
@@ -836,6 +860,7 @@ function htmlAccueil(){
   ${rappel ? `<div class="alerte orange bloc"><strong>Pense à synchroniser ou à sauvegarder</strong><p>${protege ? `Tes fiches n'ont pas été copiées ailleurs depuis le ${fmtDate(protege.slice(0, 10))}.` : "Tes fiches n'existent pour l'instant que sur cet appareil."} Une synchronisation avec ton autre appareil, ou un fichier de sauvegarde, te permet de tout récupérer si cet appareil est perdu ou réinitialisé.</p><p class="actions"><button class="btn petit btn-plein" data-action="synchro">Synchroniser</button><button class="btn petit" data-action="exporter">Sauvegarder dans un fichier</button></p></div>` : ''}
   ${aVenir.length ? `<section class="bloc"><h2 class="titre-bloc">Prochaines séances conseillées</h2><ul class="liste-simple">${aVenir.map(x => `<li><a href="#/fiche/${x.c.id}/seances">${esc(nomComplet(x.c))}</a><span class="sous">${fmtDate(x.date)}</span></li>`).join('')}</ul></section>` : ''}
   ${aRegler.length ? `<section class="bloc"><h2 class="titre-bloc">Factures à régler</h2><ul class="liste-simple">${aRegler.map(f => { const c = client(f.clientId); return `<li><a href="#/fiche/${f.clientId}/factures">${esc(c ? nomComplet(c) : (f.client && f.client.nom) || 'Fiche supprimée')}</a><span class="sous">N° ${esc(f.numero)} du ${fmtDate(f.dateEmission)}, ${eur(f.total)}</span></li>`; }).join('')}</ul></section>` : ''}
+  ${htmlChequesAccueil()}
   ${recentes.length ? `<section class="bloc"><h2 class="titre-bloc">Dernières séances</h2><ul class="liste-simple">${recentes.map(s => { const c = client(s.clientId); return c ? `<li><a href="#/fiche/${c.id}/seances">${esc(nomComplet(c))}</a><span class="sous">${fmtDate(s.date)}${s.type ? `, ${esc(s.type.toLowerCase())}` : ''}</span></li>` : ''; }).join('')}</ul></section>` : ''}
   <section class="bloc"><h2 class="titre-bloc">Où sont tes données ?</h2>
   <p class="aide">Tes fiches sont enregistrées dans l'appli, sur cet appareil. Elles ne sont envoyées sur aucun serveur. La synchronisation les copie directement de ton téléphone à ton ordinateur et inversement, chiffrées avec une clé à usage unique contenue dans le QR code.</p>
@@ -1109,7 +1134,7 @@ function htmlSeances(c){
     const infos = [s.duree ? `${fmtNum(s.duree)} min` : null, s.heure ? `à ${s.heure.replace(':', 'h')}` : null, s.pression ? `pression ${s.pression.toLowerCase()}` : null, s.tarif != null ? eur(s.tarif) : null].filter(Boolean).join(', ');
     return `<li><button class="seance" data-action="seance-ouvrir" data-id="${s.id}">
       <span class="date-rail"><span class="jour">${d ? d.getDate() : '?'}</span><span class="mois">${d ? d.toLocaleDateString('fr-FR', {month:'short'}) + ' ' + d.getFullYear() : ''}</span></span>
-      <span class="seance-corps"><span class="seance-titre">${esc(s.type || 'Séance')}${f ? `<span class="badge">Facture n° ${esc(f.numero)}</span>` : ''}</span>
+      <span class="seance-corps"><span class="seance-titre">${esc(s.type || 'Séance')}${s.chequeId ? '<span class="badge">Chèque cadeau</span>' : ''}${f ? `<span class="badge">Facture n° ${esc(f.numero)}</span>` : ''}</span>
       ${infos ? `<span class="sous">${esc(infos)}</span>` : ''}
       <span class="extrait">${esc(resumeZones(s.zones))}</span>
       ${s.controle && s.controle.changement === 'oui' ? `<span class="note-alerte">Changement de santé signalé${s.controle.note ? ` : ${esc(s.controle.note)}` : ''}</span>` : ''}
@@ -1190,11 +1215,11 @@ function htmlCorps(sel){
 }
 function htmlOrdre(sel){ return ZONES.map((z, i) => `<li class="${sel.has(z.id) ? 'on' : ''}">${esc(z.label)}</li>`).join(''); }
 
-function ouvrirSeance(c, id){
+function ouvrirSeance(c, id, defauts){
   const s = id ? etat.seances.find(x => x.id === id) : null;
   const toutes = seancesDe(c.id);
   const prec = s ? toutes.find(x => x.id !== s.id && cleSeance(x) < cleSeance(s)) : toutes[0];
-  const v = s ? clone(s) : { date:aujourdhui(), heure:'', duree:60, type:prec && prec.type || TYPES[0], pression:prec && prec.pression || '', zones:prec && prec.zones && prec.zones.length ? prec.zones.slice() : ZONES.map(z => z.id), controle:{}, mesures:{avant:{}, apres:{}}, tarif:null, regle:false, moyen:'' };
+  const v = s ? clone(s) : { date:aujourdhui(), heure:'', duree:60, type:prec && prec.type || TYPES[0], pression:prec && prec.pression || '', zones:prec && prec.zones && prec.zones.length ? prec.zones.slice() : ZONES.map(z => z.id), controle:{}, mesures:{avant:{}, apres:{}}, tarif:null, regle:false, moyen:'', ...(defauts || {}) };
   if (!s && v.tarif == null) v.tarif = tarifPour(v.type);
   const sel = new Set(v.zones || []);
   const av = v.mesures && v.mesures.avant || {}, ap = v.mesures && v.mesures.apres || {};
@@ -1276,7 +1301,7 @@ function ouvrirSeance(c, id){
       ressentiApres:String(fd.get('ressentiApres') || '').trim(), conseils:String(fd.get('conseils') || '').trim(), prochaine:String(fd.get('prochaine') || ''),
       tarif:num(fd.get('tarif')), moyen:String(fd.get('moyen') || ''), regle:fd.get('regle') != null, majLe:maintenant };
     let rec = s;
-    if (rec) Object.assign(rec, donnees); else { rec = {id:uid(), creeLe:maintenant, ...donnees}; etat.seances.push(rec); }
+    if (rec) Object.assign(rec, donnees); else { rec = {id:uid(), creeLe:maintenant, ...(v.chequeId ? {chequeId:v.chequeId} : {}), ...donnees}; etat.seances.push(rec); }
     enregistrer();
     return rec;
   };
@@ -1453,30 +1478,36 @@ const HR = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,
 const HB = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
 const SPECIAUX = {'€':556,' ':278,' ':278,'œ':944,'Œ':1000,'’':222,'«':556,'»':556,'…':1000,'–':556,'—':1000,'°':400};
 const WIN = {0x20AC:0x80,0x201A:0x82,0x201E:0x84,0x2026:0x85,0x2030:0x89,0x0160:0x8A,0x2039:0x8B,0x0152:0x8C,0x2018:0x91,0x2019:0x92,0x201C:0x93,0x201D:0x94,0x2022:0x95,0x2013:0x96,0x2014:0x97,0x2122:0x99,0x0161:0x9A,0x203A:0x9B,0x0153:0x9C,0x0178:0x9F};
-function largeurTexte(s, taille, gras){ const t = gras ? HB : HR; let w = 0; for (const ch of String(s)) { if (SPECIAUX[ch]) { w += SPECIAUX[ch]; continue; } const b = ch.normalize('NFD')[0].charCodeAt(0); w += b >= 32 && b < 127 ? t[b - 32] : 556; } return w * taille / 1000; }
+// Times-Italic (titres des chèques cadeaux) et Courier (codes, chasse fixe de 600)
+const TI = [250,333,420,500,500,833,778,214,333,333,500,675,250,333,250,278,500,500,500,500,500,500,500,500,500,500,333,333,675,675,675,500,920,611,611,667,722,611,611,722,722,333,444,667,556,833,667,722,611,722,611,500,556,722,611,833,611,556,556,389,278,389,422,500,333,500,500,444,500,444,278,500,500,278,278,444,278,722,500,500,500,500,389,389,278,500,444,667,444,444,389,400,275,400,541];
+const SPECIAUX_TI = {'€':500,' ':250,' ':250,'œ':667,'Œ':944,'’':333,'«':500,'»':500,'…':889,'–':500,'—':889,'°':400};
+function largeurTexte(s, taille, gras, police){ if (police === 'mono') return [...String(s)].length * 600 * taille / 1000; const ti = police === 'times'; const t = ti ? TI : gras ? HB : HR, sp = ti ? SPECIAUX_TI : SPECIAUX; let w = 0; for (const ch of String(s)) { if (sp[ch]) { w += sp[ch]; continue; } const b = ch.normalize('NFD')[0].charCodeAt(0); w += b >= 32 && b < 127 ? t[b - 32] : (ti ? 500 : 556); } return w * taille / 1000; }
 function encPDF(s){ let o = ''; for (const ch of String(s)) { let c = ch.codePointAt(0); if (c === 0x202F || c === 0x2009) c = 0xA0; if (!((c >= 0x20 && c < 0x7F) || (c >= 0xA0 && c <= 0xFF))) c = WIN[c] || 0x3F; let x = String.fromCharCode(c); if (x === '\\' || x === '(' || x === ')') x = '\\' + x; o += x; } return o; }
-function couperTexte(s, maxW, taille, gras){ const mots = String(s || '').split(/\s+/).filter(Boolean); const lignes = []; let l = ''; for (const m of mots) { const essai = l ? l + ' ' + m : m; if (largeurTexte(essai, taille, gras) > maxW && l) { lignes.push(l); l = m; } else l = essai; } if (l) lignes.push(l); return lignes.length ? lignes : ['']; }
+function couperTexte(s, maxW, taille, gras, police){ const mots = String(s || '').split(/\s+/).filter(Boolean); const lignes = []; let l = ''; for (const m of mots) { const essai = l ? l + ' ' + m : m; if (largeurTexte(essai, taille, gras, police) > maxW && l) { lignes.push(l); l = m; } else l = essai; } if (l) lignes.push(l); return lignes.length ? lignes : ['']; }
 /* Logo : phi d'un seul trait (C, boucle, J). Coordonnées du dessin d'origine, trait de 16, cadre 42..258 x 42..448 */
 const LOGO = {depart:[207.36,68.08], traits:[[170.95,42.59,122.07,44.19,87.41,72.01],[52.74,99.83,40.6,147.2,57.61,188.27],[74.62,229.34,116.7,254.24,160.89,249.41],[205.07,244.57,240.76,211.14,248.48,167.36],[250.78,154.33,245.53,141.12,234.91,133.21],[224.3,125.31,210.13,124.07,198.3,130.01],[186.48,135.95,179.01,148.05,179.01,161.29],[179.01,375],[179.01,404.42,159.25,430.17,130.84,437.79],[102.42,445.4,72.43,432.98,57.72,407.5]]};
 const CUIVRE = [[0.431,0.196,0.09],[0.722,0.412,0.227],[0.949,0.722,0.561],[0.71,0.38,0.184],[0.89,0.627,0.471],[0.431,0.196,0.09]];
 class PagePDF {
-  constructor(){ this.o = []; this.motif = null; }
+  constructor(largeur = 595.28, hauteur = 841.89){ this.o = []; this.motif = null; this.largeur = largeur; this.hauteur = hauteur; }
   disque(cx, cy, r, couleur){ const k = r * 0.5523, n = v => v.toFixed(2);
     this.o.push(`${couleur} rg ${n(cx + r)} ${n(cy)} m ${n(cx + r)} ${n(cy + k)} ${n(cx + k)} ${n(cy + r)} ${n(cx)} ${n(cy + r)} c ${n(cx - k)} ${n(cy + r)} ${n(cx - r)} ${n(cy + k)} ${n(cx - r)} ${n(cy)} c ${n(cx - r)} ${n(cy - k)} ${n(cx - k)} ${n(cy - r)} ${n(cx)} ${n(cy - r)} c ${n(cx + k)} ${n(cy - r)} ${n(cx + r)} ${n(cy - k)} ${n(cx + r)} ${n(cy)} c f`); }
   // Logo cuivré, centré sur cx, haut du tracé en yHaut, hauteur h (en points)
   logo(cx, yHaut, h){ const e = h / 406, X = x => (cx + (x - 150) * e).toFixed(2), Y = y => (yHaut - (y - 42) * e).toFixed(2);
     this.motif = [X(50), Y(50), X(250), Y(440)];
     this.o.push(`q /Pattern CS /P1 SCN ${(16 * e).toFixed(2)} w 1 J 1 j ${X(LOGO.depart[0])} ${Y(LOGO.depart[1])} m ` + LOGO.traits.map(t => t.length === 2 ? `${X(t[0])} ${Y(t[1])} l` : `${X(t[0])} ${Y(t[1])} ${X(t[2])} ${Y(t[3])} ${X(t[4])} ${Y(t[5])} c`).join(' ') + ' S Q'); }
-  texte(x, y, s, {taille = 10, gras = false, couleur = '0.11 0.16 0.17', align = 'left'} = {}){ if (s == null || s === '') return; const w = largeurTexte(s, taille, gras); const xx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x; this.o.push(`BT /${gras ? 'F2' : 'F1'} ${taille} Tf ${couleur} rg ${xx.toFixed(2)} ${y.toFixed(2)} Td (${encPDF(s)}) Tj ET`); }
+  // police : 'times' (Times-Italic), 'mono' (Courier-Bold), sinon Helvetica ; espacement : entre les lettres, en points
+  texte(x, y, s, {taille = 10, gras = false, couleur = '0.11 0.16 0.17', align = 'left', police = '', espacement = 0} = {}){ if (s == null || s === '') return; const w = largeurTexte(s, taille, gras, police) + espacement * Math.max(0, [...String(s)].length - 1); const xx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x; const f = police === 'mono' ? 'F3' : police === 'times' ? 'F5' : gras ? 'F2' : 'F1'; this.o.push(`${espacement ? 'q ' : ''}BT /${f} ${taille} Tf ${espacement ? espacement + ' Tc ' : ''}${couleur} rg ${xx.toFixed(2)} ${y.toFixed(2)} Td (${encPDF(s)}) Tj ET${espacement ? ' Q' : ''}`); }
   ligne(x1, y1, x2, y2, ep = 0.6, couleur = '0.78 0.83 0.82'){ this.o.push(`${couleur} RG ${ep} w ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`); }
   rect(x, y, w, h, couleur){ this.o.push(`${couleur} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`); }
+  cadre(x, y, w, h, ep, couleur){ this.o.push(`${couleur} RG ${ep} w ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re S`); }
   pdf(titre){
     const flux = this.o.join('\n');
     const d = new Date(); const dt = `D:${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    const police = nom => `<< /Type /Font /Subtype /Type1 /BaseFont /${nom} /Encoding /WinAnsiEncoding >>`;
     const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 4 0 R /F2 5 0 R >>${this.motif ? ' /Pattern << /P1 7 0 R >>' : ''} >> /Contents 6 0 R >>`,
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-      `<< /Length ${flux.length} >>\nstream\n${flux}\nendstream`];
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.largeur} ${this.hauteur}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 7 0 R /F5 8 0 R >>${this.motif ? ' /Pattern << /P1 9 0 R >>' : ''} >> /Contents 6 0 R >>`,
+      police('Helvetica'), police('Helvetica-Bold'),
+      `<< /Length ${flux.length} >>\nstream\n${flux}\nendstream`, police('Courier-Bold'), police('Times-Italic')];
     // Dégradé cuivré du logo : motif en dégradé linéaire, cinq tronçons entre six teintes
     if (this.motif) objs.push(`<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [${this.motif.join(' ')}] /Extend [true true] /Function << /FunctionType 3 /Domain [0 1] /Bounds [0.2 0.4 0.6 0.8] /Encode [0 1 0 1 0 1 0 1 0 1] /Functions [${CUIVRE.slice(1).map((c, i) => `<< /FunctionType 2 /Domain [0 1] /C0 [${CUIVRE[i].join(' ')}] /C1 [${c.join(' ')}] /N 1 >>`).join(' ')}] >> >> >>`);
     objs.push(`<< /Title (${encPDF(titre)}) /Producer (Carnet de drainage) /CreationDate (${dt}) >>`);
@@ -1498,7 +1529,8 @@ function pdfFacture(f){
   p.disque(M + RL, H - 50 - RL, RL, '0.059 0.227 0.235');
   p.logo(M + RL + 2, H - 50 - RL + 25, 50);
   p.texte(XT, y, `${e.nom || 'Nom du praticien'} EI`, {taille:13, gras:true}); y -= 17;
-  [e.commercial, ...String(e.adresse || '').split(/\r?\n/), e.tel ? `Tél. ${e.tel}` : '', e.email, e.siret ? `SIRET ${e.siret}` : ''].filter(x => x && x.trim()).forEach(l => { p.texte(XT, y, l.trim(), {taille:9.5, couleur:gris}); y -= 13; });
+  // La lettre phi du nom commercial ne s'écrit pas avec la police du PDF (elle sortait en « ? ») : le logo la porte déjà
+  [String(e.commercial || '').replace(/[φΦϕ]/g, '').replace(/\s+/g, ' ').trim(), ...String(e.adresse || '').split(/\r?\n/), e.tel ? `Tél. ${e.tel}` : '', e.email, e.siret ? `SIRET ${e.siret}` : ''].filter(x => x && x.trim()).forEach(l => { p.texte(XT, y, l.trim(), {taille:9.5, couleur:gris}); y -= 13; });
   y = Math.min(y, H - 50 - 2 * RL - 6);
   p.texte(W - M, H - 72, 'Facture', {taille:26, gras:true, align:'right', couleur:lagon});
   p.texte(W - M, H - 92, `N° ${f.numero}`, {taille:11, gras:true, align:'right'});
@@ -1541,6 +1573,372 @@ function pdfFacture(f){
   return p.pdf(`Facture ${f.numero}`);
 }
 
+/* ---------- Chèques cadeaux ----------
+   Chaque bon porte un code unique tiré au hasard (8 caractères, sans 0, O, 1, I ni L pour éviter les confusions).
+   Le registre fait foi : une copie du PDF ne sert à rien, car un code marqué « utilisé » est ensuite refusé.
+   L'utilisation et l'annulation gardent leur propre date ({le, retireLe}) : la synchronisation garde toujours la plus récente. */
+const ALPHABET_CODE = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function nouveauCode(){
+  const pris = new Set(etat.cheques.map(x => codeBrut(x.code)));
+  for (;;) {
+    let c = '';
+    // 248 = 8 × 31 : les octets au-delà sont écartés pour que chaque caractère ait la même chance de sortir
+    while (c.length < 8) for (const b of aleatoire(16)) if (b < 248 && c.length < 8) c += ALPHABET_CODE[b % 31];
+    if (!pris.has(c)) return c.slice(0, 4) + '-' + c.slice(4);
+  }
+}
+const codeBrut = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const chequeParCode = s => { const b = codeBrut(s); return b.length === 8 ? etat.cheques.find(x => codeBrut(x.code) === b) || null : null; };
+const actif = e => !!(e && !e.retireLe);
+function etatCheque(ch){
+  if (actif(ch.annulation)) return 'annule';
+  if (actif(ch.utilisation)) return 'utilise';
+  if (ch.dateFin && ch.dateFin < aujourdhui()) return 'expire';
+  return ch.regle ? 'valide' : 'a-regler';
+}
+const ETATS_CHEQUE = {valide:'Valable', 'a-regler':'À régler', utilise:'Utilisé', expire:'Expiré', annule:'Annulé'};
+const enCirculation = () => etat.cheques.filter(x => ['valide', 'a-regler'].includes(etatCheque(x))).sort((a, b) => String(a.dateFin).localeCompare(String(b.dateFin)));
+function ajouterMois(date, n){ const d = versDate(date); if (!d) return ''; const r = new Date(d.getFullYear(), d.getMonth() + n, 1); r.setDate(Math.min(d.getDate(), new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate())); return `${r.getFullYear()}-${pad(r.getMonth()+1)}-${pad(r.getDate())}`; }
+const nomBenef = ch => (ch.beneficiaire && ch.beneficiaire.nom) || 'Bénéficiaire à préciser';
+const prenomDe = nom => String(nom || '').trim().split(/\s+/)[0] || '';
+// Nom commercial sans la lettre phi : sur le bon, le logo la remplace (la police du PDF ne sait pas l'écrire)
+function marqueSansPhi(){ const e = etat.reglages.emetteur; return String(e.commercial || '').replace(/[φΦϕ]/g, '').replace(/\s+/g, ' ').trim() || e.nom || ''; }
+const plur = (n, un, plus) => `${n} ${n > 1 ? plus : un}`;
+
+// Planning : avec N séances cadeaux par mois, en commençant par les bons qui expirent en premier,
+// combien risquent d'expirer avant d'avoir trouvé une place ?
+function planCheques(){
+  const r = etat.reglages;
+  const circ = enCirculation();
+  const parMois = Math.max(1, Number(r.chequesParMois) || 3);
+  const plafond = Math.max(1, Number(r.chequesPlafond) || 18);
+  const d0 = versDate(aujourdhui());
+  const idxMois = d => { const x = versDate(d); return x ? (x.getFullYear() - d0.getFullYear()) * 12 + x.getMonth() - d0.getMonth() : 0; };
+  const aRisque = circ.filter((x, i) => x.dateFin && Math.floor(i / parMois) > idxMois(x.dateFin)).length;
+  const bientot = circ.filter(x => x.dateFin && -joursDepuis(x.dateFin) <= 45);
+  return {circ, parMois, plafond, aRisque, bientot, moisNecessaires:Math.ceil(circ.length / parMois)};
+}
+
+function htmlChequesAccueil(){
+  const p = planCheques();
+  if (!p.circ.length) return '';
+  return `<section class="bloc"><h2 class="titre-bloc">Chèques cadeaux à utiliser</h2>
+  <p class="aide">${plur(p.circ.length, 'bon en circulation', 'bons en circulation')}${p.bientot.length ? `, dont ${p.bientot.length} qui ${p.bientot.length > 1 ? 'expirent' : 'expire'} dans moins de 45 jours` : ''}. <a href="#/cheques">Ouvrir le registre</a></p>
+  ${p.bientot.length ? `<ul class="liste-simple">${p.bientot.map(x => `<li><button class="lien" data-action="cheque-ouvrir" data-id="${x.id}">${esc(nomBenef(x))}</button><span class="sous">valable jusqu'au ${fmtDate(x.dateFin)}</span></li>`).join('')}</ul>` : ''}</section>`;
+}
+
+function htmlVerif(texte){
+  const b = codeBrut(texte);
+  if (!b) return '';
+  if (b.length !== 8) return `<p class="sous">Un code compte 8 caractères (${b.length} saisis).</p>`;
+  const ch = chequeParCode(b);
+  if (!ch) return `<div class="alerte"><strong>Code inconnu</strong><p>Aucun bon ne porte ce code dans ce carnet. Vérifie la saisie${etat.reglages.derniereSynchro ? ", ou synchronise d'abord avec ton autre appareil si le bon a été créé dessus" : ''}.</p></div>`;
+  const st = etatCheque(ch);
+  const quoi = `${esc(ch.prestation || 'Prestation')} pour ${esc(nomBenef(ch))}`;
+  const ouvrir = `<button class="btn petit" data-action="cheque-ouvrir" data-id="${ch.id}">Ouvrir le bon</button>`;
+  const utiliser = `<button class="btn petit btn-plein" data-action="cheque-utiliser" data-id="${ch.id}">Marquer comme utilisé</button>`;
+  if (st === 'valide') return `<div class="alerte vert"><strong>Bon valable</strong><p>${quoi}, jusqu'au ${fmtDate(ch.dateFin)}.</p><div class="actions">${utiliser}${ouvrir}</div></div>`;
+  if (st === 'a-regler') return `<div class="alerte orange"><strong>Bon valable, mais paiement non noté</strong><p>${quoi}, jusqu'au ${fmtDate(ch.dateFin)}. Le règlement de l'acheteur n'est pas enregistré.</p><div class="actions">${utiliser}${ouvrir}</div></div>`;
+  if (st === 'utilise') { const u = ch.utilisation, c = client(u.clientId); return `<div class="alerte"><strong>Déjà utilisé</strong><p>${quoi}, utilisé le ${fmtDate(u.date)}${c ? ` (fiche de ${esc(nomComplet(c))})` : ''}. Ce code ne peut plus servir.</p><div class="actions">${ouvrir}</div></div>`; }
+  if (st === 'expire') return `<div class="alerte"><strong>Bon expiré</strong><p>${quoi}, valable jusqu'au ${fmtDate(ch.dateFin)}. Tu peux quand même l'accepter, par geste commercial.</p><div class="actions">${utiliser}${ouvrir}</div></div>`;
+  return `<div class="alerte"><strong>Bon annulé</strong><p>${quoi}, annulé le ${fmtDate(ch.annulation.le.slice(0, 10))}${ch.annulation.motif ? ` (${esc(ch.annulation.motif)})` : ''}. Ce code ne peut plus servir.</p><div class="actions">${ouvrir}</div></div>`;
+}
+
+function htmlCheques(){
+  const p = planCheques();
+  const utilises = etat.cheques.filter(x => etatCheque(x) === 'utilise').sort((a, b) => String(b.utilisation.date).localeCompare(String(a.utilisation.date)));
+  const finis = etat.cheques.filter(x => ['expire', 'annule'].includes(etatCheque(x))).sort((a, b) => String(b.dateFin).localeCompare(String(a.dateFin)));
+  const ligne = x => { const st = etatCheque(x), t = x.beneficiaire && x.beneficiaire.tel; return `<tr><td><button class="lien code" data-action="cheque-ouvrir" data-id="${x.id}">${esc(x.code)}</button></td><td>${esc(nomBenef(x))}${t ? `<div class="sous"><a href="${telLien(t)}">${esc(t)}</a></div>` : ''}</td><td class="col-presta">${esc(tronquer(x.prestation || '', 42))}</td><td class="col-fin">${st === 'utilise' ? fmtCourt(x.utilisation.date) : fmtCourt(x.dateFin)}</td><td><span class="etat-cheque ${st}">${ETATS_CHEQUE[st]}</span></td></tr>`; };
+  const table = (liste, colFin) => `<table class="factures"><thead><tr><th>Code</th><th>Pour</th><th class="col-presta">Prestation</th><th class="col-fin">${colFin}</th><th>État</th></tr></thead><tbody>${liste.map(ligne).join('')}</tbody></table>`;
+  const mois = new Map();
+  p.circ.forEach(x => { const k = String(x.dateFin || '').slice(0, 7); if (k) mois.set(k, (mois.get(k) || 0) + 1); });
+  const echeances = mois.size ? `<p class="aide" style="margin-top:12px">Fins de validité : ${[...mois].map(([k, n]) => `${fmtDate(k + '-01', {month:'long', year:'numeric'})}, ${plur(n, 'bon', 'bons')}`).join(' ; ')}. À ${p.parMois} séances cadeaux par mois, il te faut environ ${plur(p.moisNecessaires, 'mois', 'mois')} pour tous les caler.</p>` : '';
+  return `<a class="btn discret retour" href="#/">Retour à l'accueil</a>
+  <div class="tete"><h1 class="fiche-nom">Chèques cadeaux</h1><div class="actions"><button class="btn btn-plein" data-action="cheque-nouveau">Nouveau chèque cadeau</button></div></div>
+  <div class="compteur">
+    <div><strong>${p.circ.length} / ${p.plafond}</strong><span>bons en circulation</span></div>
+    <div><strong>${utilises.length}</strong><span>${utilises.length > 1 ? 'utilisés' : 'utilisé'}</span></div>
+    ${p.circ.length ? `<div><strong>${fmtDate(p.circ[0].dateFin, {day:'numeric', month:'short'})}</strong><span>prochaine fin de validité</span></div>` : ''}
+  </div>
+  <section class="bloc verif">
+    <label for="verifCode" class="titre-bloc" style="margin:0">Vérifier un code</label>
+    <input type="search" id="verifCode" value="${esc(ui.verif)}" placeholder="Par exemple K4M9-7XQ2" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search">
+    <div id="verifResultat" aria-live="polite">${htmlVerif(ui.verif)}</div>
+  </section>
+  ${p.circ.length >= p.plafond ? `<div class="alerte orange bloc"><strong>Nombre maximum atteint</strong><p>${p.circ.length} bons sont en circulation pour ${p.plafond} prévus au maximum. Tu peux changer ce nombre dans les réglages.</p></div>` : ''}
+  ${p.aRisque ? `<div class="alerte orange bloc"><strong>Attention au planning</strong><p>À ${p.parMois} séances cadeaux par mois, ${p.aRisque > 1 ? `${p.aRisque} bons risquent` : 'un bon risque'} d'expirer avant que tu puisses ${p.aRisque > 1 ? 'les' : 'le'} caler. Propose des rendez-vous dès maintenant, en commençant par les bons qui expirent en premier.</p></div>` : ''}
+  <section class="bloc"><h2 class="titre-bloc">À utiliser</h2>
+    ${p.circ.length ? table(p.circ, "Valable jusqu'au") + echeances : '<div class="vide"><p>Aucun bon en circulation. Crée un chèque cadeau à chaque vente : il reçoit un code unique, et le bon en PDF est prêt à envoyer.</p></div>'}
+  </section>
+  ${utilises.length ? `<details class="bloc"><summary class="titre-bloc">Utilisés (${utilises.length})</summary>${table(utilises, 'Utilisé le')}</details>` : ''}
+  ${finis.length ? `<details class="bloc"><summary class="titre-bloc">Expirés et annulés (${finis.length})</summary>${table(finis, "Valable jusqu'au")}</details>` : ''}
+  <section class="bloc"><h2 class="titre-bloc">Contre les copies et la fraude</h2>
+  <p class="aide">Chaque bon porte un code unique tiré au hasard, impossible à deviner. Ce registre fait foi : un PDF copié ou imprimé deux fois ne sert à rien, car un code marqué « utilisé » est refusé ensuite. À chaque rendez-vous, vérifie le code ici puis marque-le utilisé. Si tu travailles sur tes deux appareils, synchronise-les avant de vérifier un code.</p></section>`;
+}
+
+function htmlEnvoiCheque(ch){
+  const partage = partagePossible(), a = ch.acheteur || {};
+  const dernier = ch.envois && ch.envois.length ? ch.envois[ch.envois.length - 1] : null;
+  const canal = {mail:'par e-mail', sms:'par SMS', partage:'en partage'};
+  return `<section class="envoi" id="zoneEnvoiCheque" aria-label="Envoyer le chèque cadeau">
+    <div class="titre-ligne" style="margin-bottom:10px"><strong>Le bon en PDF</strong>${dernier ? `<span class="sous">Dernier envoi ${canal[dernier.canal] || ''} le ${fmtDate(dernier.le.slice(0, 10))}</span>` : ''}</div>
+    <div class="actions">
+      <button type="button" class="btn btn-plein" data-dlg="voir">Voir le bon</button>
+      ${partage ? '<button type="button" class="btn" data-dlg="partager">Partager le PDF</button>' : ''}
+      <button type="button" class="btn" data-dlg="pdf">Télécharger</button>
+      <button type="button" class="btn" data-dlg="envoi-mail"${a.email ? '' : ' disabled'}>E-mail à l'acheteur</button>
+      <button type="button" class="btn" data-dlg="envoi-sms"${a.tel ? '' : ' disabled'}>SMS à l'acheteur</button>
+    </div>
+    <p class="aide">${ch.regle ? '' : "Paiement pas encore noté : envoie le bon une fois le règlement reçu. "}E-mail : le PDF se télécharge et ta messagerie s'ouvre avec le message prêt, il te reste à joindre le PDF. SMS : le message donne le code, un SMS ne pouvant pas contenir de PDF.</p>
+  </section>`;
+}
+function majEnvoiChequeAffiche(ch){ const z = $('#zoneEnvoiCheque'); if (z) z.outerHTML = htmlEnvoiCheque(ch); }
+
+function ouvrirCheque(id){
+  const ch = id ? etat.cheques.find(x => x.id === id) : null;
+  if (id && !ch) return;
+  const r = etat.reglages, p = planCheques();
+  const t0 = r.tarifs.find(t => t.designation);
+  const code = ch ? ch.code : nouveauCode();
+  const emission = aujourdhui();
+  const v = ch ? clone(ch) : { dateEmission:emission, dateFin:ajouterMois(emission, Number(r.chequesValidite) || 6), prestation:t0 ? t0.designation : 'Drainage lymphatique complet', montant:t0 ? t0.prix : null,
+    afficherMontant:false, beneficiaire:{nom:'', tel:''}, acheteur:{nom:'', tel:'', email:''}, dePartDe:'', message:'', regle:false, moyen:'', dateReglement:'', note:'' };
+  v.beneficiaire = v.beneficiaire || {}; v.acheteur = v.acheteur || {};
+  const st = ch ? etatCheque(ch) : null;
+  const u = ch && actif(ch.utilisation) ? ch.utilisation : null;
+  const cu = u ? client(u.clientId) : null;
+  const supprimable = !!ch && !ch.pdfLe && !(ch.envois && ch.envois.length) && !ch.regle && !u;
+  const dlg = $('#dlg'); dlg.className = '';
+  dlg.innerHTML = `<form id="formCheque" novalidate autocomplete="off">
+  <header class="dlg-tete"><h2 id="dlgTitre">${ch ? `Chèque cadeau <span class="code">${esc(ch.code)}</span>` : 'Nouveau chèque cadeau'}</h2>
+  <p class="sous">${ch ? `<span class="etat-cheque ${st}">${ETATS_CHEQUE[st]}</span>${u ? `, le ${fmtDate(u.date)}${cu ? `, fiche de <a href="#/fiche/${cu.id}/seances" data-dlg="aller-fiche">${esc(nomComplet(cu))}</a>` : ''}` : ''}${st === 'annule' && ch.annulation.motif ? ` (${esc(ch.annulation.motif)})` : ''}` : `Code <span class="code">${esc(code)}</span>, tiré au hasard`}</p></header>
+  <div class="dlg-corps">
+    ${ch ? htmlEnvoiCheque(ch) : ''}
+    ${!ch && p.circ.length >= p.plafond ? `<div class="alerte orange bloc"><strong>Nombre maximum atteint</strong><p>${p.circ.length} bons sont déjà en circulation pour ${p.plafond} prévus au maximum.</p></div>` : ''}
+    ${!(r.emetteur.tel || r.emetteur.email) ? '<p class="aide">Ton téléphone ou ton e-mail figure sur le bon pour la prise de rendez-vous : <button type="button" class="lien" data-dlg="reglages">renseigne-les dans les réglages</button>.</p>' : ''}
+    <fieldset><legend>Le bon</legend>
+      <div class="grille">
+        <div class="champ large"><label for="c-presta">Prestation offerte</label><input type="text" id="c-presta" name="prestation" list="tarifsCheque" value="${esc(v.prestation || '')}"><datalist id="tarifsCheque">${r.tarifs.filter(t => t.designation).map(t => `<option value="${esc(t.designation)}">`).join('')}</datalist></div>
+        <div class="champ"><label for="c-montant">Prix payé (€)</label><input type="text" inputmode="decimal" id="c-montant" name="montant" value="${esc(fmtNum(v.montant))}"></div>
+        <div class="champ" style="justify-content:flex-end"><label class="case" style="padding-bottom:9px"><input type="checkbox" name="afficherMontant"${v.afficherMontant ? ' checked' : ''}><span>Afficher la valeur sur le bon</span></label></div>
+        <div class="champ"><label for="c-em">Date de vente</label><input type="date" id="c-em" name="dateEmission" value="${esc(v.dateEmission || '')}"></div>
+        <div class="champ"><label for="c-fin">Valable jusqu'au</label><input type="date" id="c-fin" name="dateFin" value="${esc(v.dateFin || '')}"></div>
+      </div>
+    </fieldset>
+    <fieldset><legend>Pour qui</legend>
+      <div class="grille">
+        <div class="champ"><label for="c-benef">Prénom et nom de la personne qui en profite</label><input type="text" id="c-benef" name="benefNom" value="${esc(v.beneficiaire.nom || '')}"></div>
+        <div class="champ"><label for="c-btel">Son téléphone (facultatif)</label><input type="tel" id="c-btel" name="benefTel" inputmode="tel" value="${esc(v.beneficiaire.tel || '')}"></div>
+        <div class="champ large"><label for="c-dpd">« De la part de », imprimé sur le bon (facultatif)</label><input type="text" id="c-dpd" name="dePartDe" value="${esc(v.dePartDe || '')}"></div>
+        <div class="champ large"><label for="c-msg">Petit mot imprimé sur le bon (facultatif, 120 caractères au plus)</label><textarea id="c-msg" name="message" rows="2" maxlength="120">${esc(v.message || '')}</textarea></div>
+      </div>
+    </fieldset>
+    <fieldset><legend>Acheteur</legend>
+      <div class="grille g3">
+        <div class="champ"><label for="c-anom">Prénom et nom</label><input type="text" id="c-anom" name="achNom" value="${esc(v.acheteur.nom || '')}"></div>
+        <div class="champ"><label for="c-atel">Téléphone</label><input type="tel" id="c-atel" name="achTel" inputmode="tel" value="${esc(v.acheteur.tel || '')}"></div>
+        <div class="champ"><label for="c-amail">E-mail</label><input type="email" id="c-amail" name="achEmail" value="${esc(v.acheteur.email || '')}"></div>
+      </div>
+    </fieldset>
+    <fieldset><legend>Règlement</legend>
+      <div class="grille g3">
+        <div class="champ"><span class="etiquette" id="l-creg">État</span><div class="segment" role="radiogroup" aria-labelledby="l-creg"><input type="radio" id="cr-a" name="regle" value="non"${!v.regle ? ' checked' : ''}><label for="cr-a">À régler</label><input type="radio" id="cr-r" name="regle" value="oui"${v.regle ? ' checked' : ''}><label for="cr-r">Réglé</label></div></div>
+        <div class="champ"><label for="c-moyen">Moyen de paiement</label><select id="c-moyen" name="moyen"><option value=""></option>${MOYENS.filter(x => x !== 'Chèque cadeau').map(x => `<option${v.moyen === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div>
+        <div class="champ"><label for="c-dr">Date du règlement</label><input type="date" id="c-dr" name="dateReglement" value="${esc(v.dateReglement || '')}"></div>
+      </div>
+    </fieldset>
+    <div class="champ bloc"><label for="c-note">Note pour toi, non imprimée (facultatif)</label><input type="text" id="c-note" name="note" value="${esc(v.note || '')}"></div>
+    <p class="erreur-form" id="chequeErreur" hidden></p>
+  </div>
+  <footer class="dlg-pied">
+    ${supprimable ? '<button type="button" class="btn danger" data-dlg="supprimer">Supprimer</button>' : ''}
+    ${ch && !supprimable && st !== 'annule' && !u ? '<button type="button" class="btn danger" data-dlg="annuler">Annuler le bon</button>' : ''}
+    ${ch && st === 'annule' ? '<button type="button" class="btn" data-dlg="retablir">Rétablir le bon</button>' : ''}
+    ${u ? `<button type="button" class="btn danger" data-dlg="desutiliser">Annuler l'utilisation</button>` : ''}
+    ${ch && !u && st !== 'annule' ? '<button type="button" class="btn" data-dlg="utiliser">Marquer comme utilisé</button>' : ''}
+    <span class="espace"></span>
+    <button type="button" class="btn" data-dlg="fermer">Fermer</button>
+    <button type="submit" class="btn btn-plein">${ch ? 'Enregistrer' : 'Créer le chèque cadeau'}</button>
+  </footer></form>`;
+  const form = $('#formCheque');
+  let finManuelle = !!ch;
+  form.addEventListener('change', e => {
+    const t = e.target;
+    if (t.name === 'dateFin') finManuelle = true;
+    if (t.name === 'dateEmission' && !finManuelle && t.value) form.elements.dateFin.value = ajouterMois(t.value, Number(r.chequesValidite) || 6);
+    if (t.name === 'prestation') { const px = tarifPour(t.value); if (px != null) form.elements.montant.value = fmtNum(px); }
+    if (t.name === 'regle' && t.value === 'oui' && !form.elements.dateReglement.value) form.elements.dateReglement.value = aujourdhui();
+  });
+  const erreur = t => { const e = $('#chequeErreur'); e.textContent = t; e.hidden = false; e.scrollIntoView({block:'nearest'}); return null; };
+  const sauver = () => {
+    const fd = new FormData(form), txt = k => String(fd.get(k) || '').trim();
+    const prestation = txt('prestation'), benef = txt('benefNom');
+    const dateEmission = txt('dateEmission') || aujourdhui(), dateFin = txt('dateFin');
+    if (!prestation) return erreur('Indique la prestation offerte.');
+    if (!benef) return erreur('Indique le prénom et le nom de la personne qui en profite : ils figurent sur le bon.');
+    if (!dateFin) return erreur('Indique la date de fin de validité.');
+    if (dateFin < dateEmission) return erreur('La fin de validité doit être après la date de vente.');
+    const maintenant = new Date().toISOString();
+    const donnees = { prestation, montant:num(fd.get('montant')), afficherMontant:fd.get('afficherMontant') != null, dateEmission, dateFin,
+      beneficiaire:{nom:benef, tel:txt('benefTel')}, dePartDe:txt('dePartDe'), message:txt('message'),
+      acheteur:{nom:txt('achNom'), tel:txt('achTel'), email:txt('achEmail')},
+      regle:fd.get('regle') === 'oui', moyen:txt('moyen'), dateReglement:txt('dateReglement'), note:txt('note'), majLe:maintenant };
+    let rec = ch;
+    if (rec) Object.assign(rec, donnees);
+    else {
+      const n = enCirculation().length;
+      if (n >= p.plafond && !confirm(`Tu as déjà ${n} bons en circulation pour ${p.plafond} prévus au maximum. Créer quand même ce chèque cadeau ?`)) return null;
+      rec = {id:uid(), code:etat.cheques.some(x => codeBrut(x.code) === codeBrut(code)) ? nouveauCode() : code, envois:[], utilisation:null, annulation:null, creeLe:maintenant, ...donnees};
+      etat.cheques.push(rec);
+    }
+    enregistrer();
+    return rec;
+  };
+  const sale = () => dlg.dataset.sale === '1';
+  const modifier = f => { const t = new Date().toISOString(); f(t); ch.majLe = t; enregistrer(); fermerDialogue(); render(); };
+  ouvrirDialogue({
+    sale:false,
+    submit: () => { const rec = sauver(); if (!rec) return; fermerDialogue(); render(); if (!ch) { ouvrirCheque(rec.id); toast(`Chèque cadeau ${rec.code} créé`); } else toast('Chèque cadeau enregistré'); },
+    clic: async b => {
+      const a = b.dataset.dlg;
+      if (a === 'reglages') { if (!sale() || confirm('Fermer ce chèque cadeau sans enregistrer pour ouvrir les réglages ?')) { fermerDialogue(); ouvrirReglages(); } }
+      else if (a === 'aller-fiche') { const h = b.getAttribute('href'); fermerDialogue(); location.hash = h; }
+      else if (a === 'supprimer') { if (confirm(`Supprimer le chèque cadeau ${ch.code} ? Il n'a été ni réglé ni envoyé : il disparaît du registre.`)) { oublier('cheques', ch.id); enregistrer(); fermerDialogue(); render(); toast('Chèque cadeau supprimé'); } }
+      else if (a === 'annuler') { const motif = prompt(`Annuler le chèque cadeau ${ch.code} ? Il reste dans le registre, mais son code sera refusé.\n\nMotif (facultatif) :`, ''); if (motif === null) return; modifier(t => { ch.annulation = {le:t, motif:motif.trim()}; }); toast('Chèque cadeau annulé'); }
+      else if (a === 'retablir') { if (confirm(`Rétablir le chèque cadeau ${ch.code} ? Son code sera de nouveau accepté.`)) { modifier(t => { ch.annulation = {...ch.annulation, retireLe:t}; }); toast('Chèque cadeau rétabli'); } }
+      else if (a === 'desutiliser') { if (confirm(`Annuler l'utilisation du ${fmtDate(u.date)} ? Le bon redeviendra valable.`)) { modifier(t => { ch.utilisation = {...ch.utilisation, retireLe:t}; }); toast('Le bon est de nouveau valable'); } }
+      else if (a === 'utiliser') { const rec = sale() ? sauver() : ch; if (!rec) return; fermerDialogue(); render(); ouvrirUtilisation(rec); }
+      else if (['envoi-mail', 'envoi-sms', 'partager', 'pdf', 'voir'].includes(a)) {
+        const rec = sale() ? sauver() : ch; if (!rec) return; dlg.dataset.sale = '0';
+        await envoyerCheque(a, rec);
+        majEnvoiChequeAffiche(rec);
+      }
+    }
+  });
+}
+
+function texteSMSCheque(ch){
+  const a = ch.acheteur || {}, p = prenomDe(a.nom), sig = signatureMessages();
+  return `Bonjour${p ? ' ' + p : ''}, merci pour votre achat ! Le chèque cadeau pour ${nomBenef(ch)} (${ch.prestation}) est valable jusqu'au ${fmtCourt(ch.dateFin)}. Code du bon : ${ch.code}. Pour réserver, il suffit de me contacter en donnant ce code.${a.email ? ' Je vous envoie le bon en PDF par e-mail.' : ''}${sig ? ' ' + sig : ''}`;
+}
+function texteMailCheque(ch){
+  const e = etat.reglages.emetteur, a = ch.acheteur || {}, p = prenomDe(a.nom), sig = signatureMessages();
+  return { sujet:`Votre chèque cadeau${e.commercial ? ' ' + e.commercial : ''}`,
+    corps:`Bonjour${p ? ' ' + p : ''},\n\nMerci pour votre achat ! Voici le chèque cadeau pour ${nomBenef(ch)} : ${ch.prestation}, valable jusqu'au ${fmtDate(ch.dateFin)}.\n\nLe bon est joint à ce message en PDF, prêt à imprimer ou à transférer. Code du bon : ${ch.code}\n\nPour prendre rendez-vous, il suffit de me contacter${e.tel ? ' au ' + e.tel : ''} en donnant ce code.\n\nÀ bientôt,\n${sig}` };
+}
+const nomFichierCheque = ch => `Cheque-cadeau-${ch.code}${ch.beneficiaire && ch.beneficiaire.nom ? '-' + normal(ch.beneficiaire.nom).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : ''}.pdf`;
+async function envoyerCheque(action, ch){
+  if (action !== 'voir' && !ch.regle && !confirm("Ce bon n'est pas encore marqué comme réglé. L'envoyer quand même ?")) return;
+  const blob = pdfCheque(ch), nom = nomFichierCheque(ch);
+  const noter = canal => { const t = new Date().toISOString(); ch.envois = ch.envois || []; ch.envois.push({canal, le:t}); ch.majLe = t; enregistrer(); };
+  // Un bon sorti de l'appli ne peut plus être supprimé, seulement annulé : il reste dans le registre
+  if (action !== 'voir' && !ch.pdfLe) { ch.pdfLe = new Date().toISOString(); ch.majLe = ch.pdfLe; enregistrer(); }
+  if (action === 'pdf') { telecharger(blob, nom); toast('Bon téléchargé'); return; }
+  if (action === 'voir') { const url = URL.createObjectURL(blob); const w = window.open(url, '_blank'); if (!w) telecharger(blob, nom); setTimeout(() => URL.revokeObjectURL(url), 60000); return; }
+  const a = ch.acheteur || {};
+  if (action === 'partager') {
+    try { await navigator.share({files:[new File([blob], nom, {type:'application/pdf'})], title:`Chèque cadeau ${ch.code}`, text:texteSMSCheque(ch)}); noter('partage'); toast('Bon partagé'); }
+    catch (e) { if (e && e.name !== 'AbortError') toast('Le partage a échoué : télécharge le bon à la place.'); }
+    return;
+  }
+  if (action === 'envoi-mail') { telecharger(blob, nom); const m = texteMailCheque(ch); setTimeout(() => ouvrirMail(mailLien(a.email, m.sujet, m.corps)), 400); noter('mail'); toast(`Bon téléchargé (${nom}) : joins-le au message avant d'envoyer.`, 7000); return; }
+  if (action === 'envoi-sms') { location.href = smsLien(a.tel, texteSMSCheque(ch)); noter('sms'); toast('Message préparé dans ton application SMS'); }
+}
+
+// Le bon : format A5 à l'italienne, fond pétrole, logo cuivré
+function pdfCheque(ch){
+  const W = 595.28, H = 419.53, p = new PagePDF(W, H), e = etat.reglages.emetteur, r = etat.reglages;
+  const PETROLE = '0.059 0.227 0.235', CUIVRE_TXT = '0.886 0.651 0.494', EAU = '0.749 0.863 0.847', BLANC = '1 1 1';
+  p.rect(0, 0, W, H, PETROLE);
+  p.cadre(14, 14, W - 28, H - 28, 0.8, CUIVRE_TXT);
+  // À gauche : le logo et le nom commercial
+  const CX = 134;
+  p.logo(CX, H / 2 + 110, 196);
+  couperTexte(marqueSansPhi(), 200, 17, false, 'times').slice(0, 2).forEach((l, i) => p.texte(CX, H / 2 - 122 - i * 20, l, {taille:17, police:'times', couleur:EAU, align:'center'}));
+  p.ligne(264, 44, 264, H - 44, 0.6, CUIVRE_TXT);
+  // À droite : la prestation, la personne, le code
+  const X = 292, MW = W - 44 - X, YB = 118;
+  let y = H - 64;
+  p.texte(X, y, 'CHÈQUE CADEAU', {taille:10, gras:true, couleur:CUIVRE_TXT, espacement:2.2});
+  y -= 38;
+  // Prestation sur deux lignes au plus : la taille diminue si le nom est long
+  let tt = 25, lt = couperTexte(ch.prestation || 'Séance de bien-être', MW, tt, false, 'times');
+  while (lt.length > 2 && tt > 17) { tt -= 2; lt = couperTexte(ch.prestation || 'Séance de bien-être', MW, tt, false, 'times'); }
+  lt.slice(0, 2).forEach((l, i) => { p.texte(X, y, i === 1 && lt.length > 2 ? l + '…' : l, {taille:tt, police:'times', couleur:BLANC}); y -= tt + 3; });
+  if (ch.afficherMontant && ch.montant != null) { p.texte(X, y + 4, `Valeur : ${eur(ch.montant)}`, {taille:10.5, couleur:EAU}); y -= 16; }
+  y -= 10;
+  p.texte(X, y, 'Offert à', {taille:9.5, couleur:EAU}); y -= 19;
+  p.texte(X, y, couperTexte(nomBenef(ch), MW, 16, true)[0], {taille:16, gras:true, couleur:BLANC}); y -= 21;
+  if (ch.dePartDe) { p.texte(X, y, couperTexte(`De la part de ${ch.dePartDe}`, MW, 10.5)[0], {taille:10.5, couleur:EAU}); y -= 19; }
+  // Petit mot : la taille diminue pour tenir au-dessus du code ; s'il reste trop long, il se termine par « … »
+  if (ch.message) {
+    const place = t => Math.max(0, Math.floor((y - (YB + 44)) / (t + 3)) + 1);
+    let tm = 12, lm = couperTexte(`« ${ch.message} »`, MW, tm, false, 'times');
+    while (lm.length > place(tm) && tm > 10) { tm -= 1; lm = couperTexte(`« ${ch.message} »`, MW, tm, false, 'times'); }
+    const n = place(tm);
+    if (lm.length > n && n > 0) { lm = lm.slice(0, n); let d = lm[n - 1]; while (d && largeurTexte(d + '… »', tm, false, 'times') > MW) d = d.replace(/\s*\S+$/, ''); lm[n - 1] = d + '… »'; }
+    lm.slice(0, n).forEach(l => { p.texte(X, y, l, {taille:tm, police:'times', couleur:EAU}); y -= tm + 3; });
+  }
+  p.texte(X, YB + 19, 'Code du bon', {taille:8.5, couleur:EAU});
+  p.texte(X, YB, ch.code, {taille:17, police:'mono', couleur:CUIVRE_TXT});
+  p.texte(X + 140, YB + 19, "Valable jusqu'au", {taille:8.5, couleur:EAU});
+  p.texte(X + 140, YB + 1, fmtDate(ch.dateFin), {taille:12, gras:true, couleur:BLANC});
+  let yc = YB - 26;
+  const contact = [e.tel, e.email].filter(Boolean).join('  ·  ');
+  if (contact) { couperTexte(`Rendez-vous : ${contact}`, MW, 9.5).slice(0, 2).forEach(l => { p.texte(X, yc, l, {taille:9.5, couleur:BLANC}); yc -= 12; }); yc -= 4; }
+  couperTexte(r.chequesConditions || CONDITIONS_CHEQUE, MW, 7.5).slice(0, 5).forEach(l => { if (yc < 34) return; p.texte(X, yc, l, {taille:7.5, couleur:EAU}); yc -= 9.5; });
+  const id = [e.nom ? `${e.nom} EI` : '', e.siret ? `SIRET ${e.siret}` : ''].filter(Boolean).join('  ·  ');
+  if (id) p.texte(X, 24, id, {taille:7, couleur:EAU});
+  return p.pdf(`Chèque cadeau ${ch.code}`);
+}
+
+function ouvrirUtilisation(ch){
+  const st = etatCheque(ch);
+  if (st === 'utilise' || st === 'annule') { ouvrirCheque(ch.id); return; }
+  const benef = nomBenef(ch), nb = normal(ch.beneficiaire && ch.beneficiaire.nom);
+  const trouve = nb ? etat.clients.find(c => normal(nomComplet(c)) === nb || normal(`${c.nom} ${c.prenom}`) === nb) : null;
+  const dlg = $('#dlg'); dlg.className = 'etroit';
+  dlg.innerHTML = `<form id="formUtil" novalidate autocomplete="off">
+  <header class="dlg-tete"><h2 id="dlgTitre">Utiliser le bon <span class="code">${esc(ch.code)}</span></h2><p class="sous">${esc(ch.prestation || '')} pour ${esc(benef)}</p></header>
+  <div class="dlg-corps">
+    ${st === 'expire' ? `<div class="alerte orange bloc"><strong>Bon expiré le ${fmtDate(ch.dateFin)}</strong><p>Tu peux quand même l'accepter, par geste commercial.</p></div>` : ''}
+    ${st === 'a-regler' ? `<div class="alerte orange bloc"><strong>Paiement non noté</strong><p>D'après le registre, l'acheteur n'a pas encore réglé ce bon.</p></div>` : ''}
+    <div class="grille">
+      <div class="champ large"><label for="u-date">Date de la séance</label><input type="date" id="u-date" name="date" value="${aujourdhui()}"></div>
+      <div class="champ large"><label for="u-fiche">Fiche de la personne</label><select id="u-fiche" name="fiche">
+        <option value="">Aucune pour l'instant</option>
+        ${ch.beneficiaire && ch.beneficiaire.nom && !trouve ? `<option value="__nouvelle" selected>Créer la fiche de ${esc(benef)}</option>` : ''}
+        ${etat.clients.slice().sort(triClients).map(c => `<option value="${c.id}"${trouve && trouve.id === c.id ? ' selected' : ''}>${esc(nomComplet(c))}</option>`).join('')}
+      </select></div>
+      <div class="champ large"><label class="case"><input type="checkbox" name="seance" checked><span>Ouvrir ensuite la séance, avec le paiement noté « Chèque cadeau »</span></label></div>
+    </div>
+    <p class="aide" style="margin-top:12px">Une fois marqué utilisé, ce code est refusé à toute nouvelle vérification, ici et, après synchronisation, sur ton autre appareil.</p>
+  </div>
+  <footer class="dlg-pied"><span class="espace"></span><button type="button" class="btn" data-dlg="fermer">Annuler</button><button type="submit" class="btn btn-plein">Marquer comme utilisé</button></footer></form>`;
+  const form = $('#formUtil');
+  ouvrirDialogue({ sale:false, submit: () => {
+    const fd = new FormData(form);
+    const date = String(fd.get('date') || '') || aujourdhui(), fiche = String(fd.get('fiche') || '');
+    const t = new Date().toISOString();
+    let c = null;
+    if (fiche === '__nouvelle') { const mots = benef.trim().split(/\s+/); c = {id:uid(), prenom:mots[0] || '', nom:mots.slice(1).join(' '), tel:(ch.beneficiaire && ch.beneficiaire.tel) || '', creeLe:t, majLe:t}; etat.clients.push(c); }
+    else if (fiche) c = client(fiche) || null;
+    ch.utilisation = {date, clientId:c ? c.id : null, le:t};
+    ch.majLe = t;
+    enregistrer();
+    fermerDialogue();
+    ui.verif = '';
+    toast(`Bon ${ch.code} marqué utilisé`);
+    if (c && fd.get('seance') != null) {
+      aller(c.id, 'seances');
+      const defauts = {date, moyen:'Chèque cadeau', regle:true, chequeId:ch.id};
+      if (ch.prestation) defauts.type = ch.prestation;
+      if (ch.montant != null) defauts.tarif = ch.montant;
+      ouvrirSeance(c, null, defauts);
+    } else render();
+  }});
+}
+
 /* ---------- Réglages ---------- */
 function ouvrirReglages(){
   const r = etat.reglages, e = r.emetteur;
@@ -1565,6 +1963,15 @@ function ouvrirReglages(){
       <table class="lignes"><thead><tr><th>Prestation</th><th class="num-col">Prix (€)</th><th class="act-col"></th></tr></thead><tbody id="tarifsLignes">${r.tarifs.map(ligneTarif).join('')}</tbody></table>
       <button type="button" class="btn petit" data-dlg="tarif-ajouter" style="margin-top:8px">Ajouter un tarif</button>
     </fieldset>
+    <fieldset><legend>Chèques cadeaux</legend>
+      <div class="grille g3">
+        <div class="champ"><label for="r-chv">Validité (mois)</label><input type="text" inputmode="numeric" id="r-chv" name="chequesValidite" value="${esc(fmtNum(r.chequesValidite))}"></div>
+        <div class="champ"><label for="r-chp">Bons en circulation au maximum</label><input type="text" inputmode="numeric" id="r-chp" name="chequesPlafond" value="${esc(fmtNum(r.chequesPlafond))}"></div>
+        <div class="champ"><label for="r-chm">Séances cadeaux par mois</label><input type="text" inputmode="numeric" id="r-chm" name="chequesParMois" value="${esc(fmtNum(r.chequesParMois))}"></div>
+        <div class="champ large"><label for="r-chc">Conditions imprimées sur le bon</label><textarea id="r-chc" name="chequesConditions" rows="3">${esc(r.chequesConditions || '')}</textarea></div>
+      </div>
+      <p class="aide" style="margin-top:8px">Le nombre maximum et les séances par mois servent à t'alerter avant de vendre plus de bons que tu ne peux en caler.</p>
+    </fieldset>
     <fieldset><legend>Messages</legend>
       <div class="champ" style="max-width:360px"><label for="r-signature">Signature des e-mails et SMS</label><input type="text" id="r-signature" name="signature" value="${esc(r.signature || '')}" placeholder="Par défaut, ton prénom et ton nom"></div>
       <div class="champ" style="max-width:360px;margin-top:10px"><label for="r-compteGmail">Compte Gmail utilisé pour écrire (sur ordinateur)</label><input type="email" id="r-compteGmail" name="compteGmail" value="${esc(r.compteGmail || '')}" placeholder="prenom.nom@gmail.com"><p class="aide">Les e-mails s'ouvrent dans ce compte Gmail. Vide : le premier compte connecté dans le navigateur.</p></div>
@@ -1580,6 +1987,11 @@ function ouvrirReglages(){
       if (!e.tva) e.tva = TVA_DEFAUT;
       r.signature = String(fd.get('signature') || '').trim();
       r.compteGmail = String(fd.get('compteGmail') || '').trim();
+      const entier = (k, def, min) => { const n = num(fd.get(k)); return n != null && n >= min ? Math.round(n) : def; };
+      r.chequesValidite = entier('chequesValidite', 6, 1);
+      r.chequesPlafond = entier('chequesPlafond', 18, 1);
+      r.chequesParMois = entier('chequesParMois', 3, 1);
+      r.chequesConditions = String(fd.get('chequesConditions') || '').trim() || CONDITIONS_CHEQUE;
       r.majLe = new Date().toISOString();
       r.tarifs = $$('#tarifsLignes tr').map(tr => ({id:uid(), designation:$('[name=tDesignation]', tr).value.trim(), prix:num($('[name=tPrix]', tr).value)})).filter(t => t.designation);
       enregistrer(); fermerDialogue(); render(); toast('Réglages enregistrés');
@@ -1912,7 +2324,7 @@ const SYNC = {
   relais:[{code:'e', url:'wss://broker.emqx.io:8084/mqtt'}, {code:'h', url:'wss://broker.hivemq.com:8884/mqtt'}],
   sujet:'carnet-drainage/v1/',
   ice:[{urls:'stun:stun.l.google.com:19302'}, {urls:'stun:stun.cloudflare.com:3478'}],
-  protocole:1, morceau:15000
+  protocole:2, morceau:15000
 };
 try { if (window.__configSynchro) Object.assign(SYNC, window.__configSynchro); } catch (e) {}
 const pause = ms => new Promise(r => setTimeout(r, ms));
@@ -2413,7 +2825,7 @@ async function appliquerSynchro(resultat, appareil){
   await ecrireMaintenant();
   render();
 }
-const LIBELLES = {clients:['fiche', 'fiches'], questionnaires:['questionnaire', 'questionnaires'], seances:['séance', 'séances'], factures:['facture', 'factures']};
+const LIBELLES = {clients:['fiche', 'fiches'], questionnaires:['questionnaire', 'questionnaires'], seances:['séance', 'séances'], factures:['facture', 'factures'], cheques:['chèque cadeau', 'chèques cadeaux']};
 function texteQuantites(o){
   const p = [];
   for (const k of COLLECTIONS) if (o[k]) p.push(`${o[k]} ${LIBELLES[k][o[k] > 1 ? 1 : 0]}`);
@@ -2520,11 +2932,15 @@ document.addEventListener('click', e => {
     case 'seance-ouvrir': ouvrirSeance(c, id); break;
     case 'facture-nouvelle': ouvrirFacture(c, null, null); break;
     case 'facture-ouvrir': ouvrirFacture(c, id, null); break;
+    case 'cheque-nouveau': ouvrirCheque(null); break;
+    case 'cheque-ouvrir': ouvrirCheque(id); break;
+    case 'cheque-utiliser': { const ch = etat.cheques.find(x => x.id === id); if (ch) ouvrirUtilisation(ch); break; }
   }
 });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'recherche') { ui.recherche = t.value; renderListe(); return; }
+  if (t.id === 'verifCode') { ui.verif = t.value; const r = $('#verifResultat'); if (r) r.innerHTML = htmlVerif(ui.verif); return; }
   if (t.matches('[data-champ-client]')) {
     const c = client(ui.clientId); if (!c) return;
     const k = t.name;

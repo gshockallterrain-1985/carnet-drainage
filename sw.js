@@ -1,8 +1,9 @@
 /* Service worker du Carnet de drainage : permet d'ouvrir l'appli sans connexion.
    Il ne met en cache que le code de l'appli, jamais les fiches (elles restent dans le stockage de l'appareil). */
 'use strict';
-const VERSION = 'carnet-2026-11-14-1';
-const FICHIERS = ['./', 'index.html', 'qr.js', 'fusion.js', 'manifest.webmanifest',
+const VERSION = 'carnet-2026-11-30-1';
+// fusion.js porte un numéro de version dans son adresse (comme dans index.html) : une nouvelle page ne reçoit jamais l'ancienne version gardée en cache
+const FICHIERS = ['./', 'index.html', 'qr.js', 'fusion.js?v=2', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 
 self.addEventListener('install', e => {
